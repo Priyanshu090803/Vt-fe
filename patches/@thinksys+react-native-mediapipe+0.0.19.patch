@@ -1,0 +1,189 @@
+diff --git a/node_modules/@thinksys/react-native-mediapipe/android/src/main/java/com/tsmediapipe/MediaPipeNativeModule.java b/node_modules/@thinksys/react-native-mediapipe/android/src/main/java/com/tsmediapipe/MediaPipeNativeModule.java
+index df38cc4..460778b 100644
+--- a/node_modules/@thinksys/react-native-mediapipe/android/src/main/java/com/tsmediapipe/MediaPipeNativeModule.java
++++ b/node_modules/@thinksys/react-native-mediapipe/android/src/main/java/com/tsmediapipe/MediaPipeNativeModule.java
+@@ -1,18 +1,34 @@
+ package com.tsmediapipe;
+ 
++import android.graphics.Bitmap;
++import android.net.Uri;
++import android.provider.MediaStore;
+ import android.util.Log;
+ 
+ import androidx.appcompat.app.AppCompatActivity;
+ 
++import com.facebook.react.bridge.Arguments;
++import com.facebook.react.bridge.Promise;
+ import com.facebook.react.bridge.ReactApplicationContext;
+ import com.facebook.react.bridge.ReactContextBaseJavaModule;
+ import com.facebook.react.bridge.ReactMethod;
++import com.facebook.react.bridge.WritableArray;
++import com.facebook.react.bridge.WritableMap;
++
++import com.google.mediapipe.framework.image.BitmapImageBuilder;
++import com.google.mediapipe.framework.image.MPImage;
++import com.google.mediapipe.tasks.components.containers.NormalizedLandmark;
++import com.google.mediapipe.tasks.core.BaseOptions;
++import com.google.mediapipe.tasks.vision.core.RunningMode;
++import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarker;
++import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarkerResult;
++
++import java.util.List;
+ 
+ public class MediaPipeNativeModule extends ReactContextBaseJavaModule {
+ 
+   public MediaPipeNativeModule(ReactApplicationContext reactContext) {
+     super(reactContext);
+-
+     ReactContextProvider.reactApplicationContext = reactContext;
+   }
+ 
+@@ -37,4 +53,48 @@ public class MediaPipeNativeModule extends ReactContextBaseJavaModule {
+       Log.e("switchCameraMethod", "CameraFragment is not initialized");
+     }
+   }
++
++  @ReactMethod
++  public void detectStaticImage(String imageUri, Promise promise) {
++    new Thread(new Runnable() {
++      @Override
++      public void run() {
++        try {
++          Uri uri = Uri.parse(imageUri);
++          Bitmap bitmap = MediaStore.Images.Media.getBitmap(getReactApplicationContext().getContentResolver(), uri);
++
++          BaseOptions baseOptions = BaseOptions.builder().setModelAssetPath("pose_landmarker_full.task").build();
++          PoseLandmarker.PoseLandmarkerOptions options = PoseLandmarker.PoseLandmarkerOptions.builder()
++              .setBaseOptions(baseOptions)
++              .setRunningMode(RunningMode.IMAGE)
++              .build();
++
++          PoseLandmarker landmarker = PoseLandmarker.createFromOptions(getReactApplicationContext(), options);
++          MPImage mpImage = new BitmapImageBuilder(bitmap).build();
++
++          PoseLandmarkerResult result = landmarker.detect(mpImage);
++          List<List<NormalizedLandmark>> landmarksList = result.landmarks();
++
++          WritableArray jsLandmarks = Arguments.createArray();
++          if (landmarksList != null && !landmarksList.isEmpty()) {
++            for (NormalizedLandmark lm : landmarksList.get(0)) {
++              WritableMap map = Arguments.createMap();
++              map.putDouble("x", lm.x());
++              map.putDouble("y", lm.y());
++              map.putDouble("z", lm.z());
++              map.putDouble("visibility", lm.visibility().isPresent() ? lm.visibility().get() : 0.0);
++              map.putDouble("presence", lm.presence().isPresent() ? lm.presence().get() : 0.0);
++              jsLandmarks.pushMap(map);
++            }
++          }
++
++          promise.resolve(jsLandmarks);
++          landmarker.close();
++
++        } catch (Exception e) {
++          promise.reject("E_STATIC_POSE", e);
++        }
++      }
++    }).start();
++  }
+ }
+diff --git a/node_modules/@thinksys/react-native-mediapipe/lib/commonjs/index.js b/node_modules/@thinksys/react-native-mediapipe/lib/commonjs/index.js
+index bd16681..44440c7 100644
+--- a/node_modules/@thinksys/react-native-mediapipe/lib/commonjs/index.js
++++ b/node_modules/@thinksys/react-native-mediapipe/lib/commonjs/index.js
+@@ -3,7 +3,7 @@
+ Object.defineProperty(exports, "__esModule", {
+   value: true
+ });
+-exports.switchCamera = exports.RNMediapipe = void 0;
++exports.switchCamera = exports.RNMediapipe = exports.detectStaticImage = void 0;
+ var _react = _interopRequireWildcard(require("react"));
+ var _reactNative = require("react-native");
+ function _interopRequireWildcard(e, t) { if ("function" == typeof WeakMap) var r = new WeakMap(), n = new WeakMap(); return (_interopRequireWildcard = function (e, t) { if (!t && e && e.__esModule) return e; var o, i, f = { __proto__: null, default: e }; if (null === e || "object" != typeof e && "function" != typeof e) return f; if (o = t ? n : r) { if (o.has(e)) return o.get(e); o.set(e, f); } for (const t in e) "default" !== t && {}.hasOwnProperty.call(e, t) && ((i = (o = Object.defineProperty) && Object.getOwnPropertyDescriptor(e, t)) && (i.get || i.set) ? o(f, t, i) : f[t] = e[t]); return f; })(e, t); }
+@@ -22,6 +22,13 @@ const {
+ const isAndroid = _reactNative.Platform.OS === 'android';
+ const ComponentName = isAndroid ? 'TsMediapipeViewManager' : 'TsMediapipeView';
+ const switchCamera = exports.switchCamera = isAndroid ? MediaPipeNativeModule.switchCameraMethod : TsMediapipeViewManager.switchCamera;
++const detectStaticImage = exports.detectStaticImage = async imageUri => {
++  if (isAndroid) {
++    return await MediaPipeNativeModule.detectStaticImage(imageUri);
++  } else {
++    throw new Error("detectStaticImage is only implemented for Android right now.");
++  }
++};
+ const TsMediapipe = _reactNative.UIManager.getViewManagerConfig(ComponentName) != null ? (0, _reactNative.requireNativeComponent)(ComponentName) : () => {
+   throw new Error(LINKING_ERROR);
+ };
+diff --git a/node_modules/@thinksys/react-native-mediapipe/lib/module/index.js b/node_modules/@thinksys/react-native-mediapipe/lib/module/index.js
+index 3566b80..28de2fc 100644
+--- a/node_modules/@thinksys/react-native-mediapipe/lib/module/index.js
++++ b/node_modules/@thinksys/react-native-mediapipe/lib/module/index.js
+@@ -15,6 +15,13 @@ const {
+ const isAndroid = Platform.OS === 'android';
+ const ComponentName = isAndroid ? 'TsMediapipeViewManager' : 'TsMediapipeView';
+ const switchCamera = isAndroid ? MediaPipeNativeModule.switchCameraMethod : TsMediapipeViewManager.switchCamera;
++const detectStaticImage = async imageUri => {
++  if (isAndroid) {
++    return await MediaPipeNativeModule.detectStaticImage(imageUri);
++  } else {
++    throw new Error("detectStaticImage is only implemented for Android right now.");
++  }
++};
+ const TsMediapipe = UIManager.getViewManagerConfig(ComponentName) != null ? requireNativeComponent(ComponentName) : () => {
+   throw new Error(LINKING_ERROR);
+ };
+@@ -88,5 +95,5 @@ const TsMediapipeView = props => {
+     frameLimit: frameLimit // ios only(set the frame rate during initialization)
+   }));
+ };
+-export { TsMediapipeView as RNMediapipe, switchCamera };
++export { TsMediapipeView as RNMediapipe, switchCamera, detectStaticImage };
+ //# sourceMappingURL=index.js.map
+\ No newline at end of file
+diff --git a/node_modules/@thinksys/react-native-mediapipe/lib/typescript/src/index.d.ts b/node_modules/@thinksys/react-native-mediapipe/lib/typescript/src/index.d.ts
+index 495edf5..ecda1cc 100644
+--- a/node_modules/@thinksys/react-native-mediapipe/lib/typescript/src/index.d.ts
++++ b/node_modules/@thinksys/react-native-mediapipe/lib/typescript/src/index.d.ts
+@@ -22,6 +22,7 @@ type MediapipeComponentProps = TsMediapipeProps & {
+     style?: ViewStyle;
+ };
+ declare const switchCamera: any;
++declare const detectStaticImage: (imageUri: string) => Promise<any>;
+ declare const TsMediapipeView: React.FC<MediapipeComponentProps>;
+-export { TsMediapipeView as RNMediapipe, switchCamera };
++export { TsMediapipeView as RNMediapipe, switchCamera, detectStaticImage };
+ //# sourceMappingURL=index.d.ts.map
+\ No newline at end of file
+diff --git a/node_modules/@thinksys/react-native-mediapipe/src/index.tsx b/node_modules/@thinksys/react-native-mediapipe/src/index.tsx
+index c76f8fc..3d9756e 100644
+--- a/node_modules/@thinksys/react-native-mediapipe/src/index.tsx
++++ b/node_modules/@thinksys/react-native-mediapipe/src/index.tsx
+@@ -54,12 +54,20 @@ const switchCamera = isAndroid
+   ? MediaPipeNativeModule.switchCameraMethod
+   : TsMediapipeViewManager.switchCamera;
+ 
++const detectStaticImage = async (imageUri: string): Promise<any> => {
++  if (isAndroid) {
++    return await MediaPipeNativeModule.detectStaticImage(imageUri);
++  } else {
++    throw new Error("detectStaticImage is only implemented for Android right now.");
++  }
++};
++
+ const TsMediapipe =
+   UIManager.getViewManagerConfig(ComponentName) != null
+     ? requireNativeComponent<TsMediapipeProps>(ComponentName)
+     : () => {
+-        throw new Error(LINKING_ERROR);
+-      };
++      throw new Error(LINKING_ERROR);
++    };
+ 
+ const createFragment = (viewId: any) =>
+   UIManager.dispatchViewManagerCommand(
+@@ -148,4 +156,4 @@ const TsMediapipeView: React.FC<MediapipeComponentProps> = (props) => {
+   );
+ };
+ 
+-export { TsMediapipeView as RNMediapipe, switchCamera };
++export { TsMediapipeView as RNMediapipe, switchCamera, detectStaticImage };
